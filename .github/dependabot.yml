@@ -1,0 +1,65 @@
+# .github/dependabot.yml
+# Dependabot opens pull requests when something you depend on has a newer version.
+# Every PR runs through the full CI pipeline (tests, audit, Semgrep, Trivy, ZAP)
+# before you merge it, so updates are checked exactly like your own code.
+
+version: 2
+updates:
+  # 1. npm packages (package.json / package-lock.json)
+  - package-ecosystem: "npm"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "06:00"
+      timezone: "America/Chicago"
+    # Bundle all small updates into ONE PR; big (major) updates still come one by one.
+    groups:
+      npm-minor-and-patch:
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
+    # Wait a few days after a release before proposing it: most malicious
+    # package releases are caught and pulled within that window.
+    # (Security fixes ignore the cooldown and arrive right away.)
+    cooldown:
+      default-days: 3
+      semver-major-days: 14
+    commit-message:
+      prefix: "deps"
+    labels: ["dependencies", "npm"]
+
+  # 2. GitHub Actions in .github/workflows (updates the pinned SHAs AND the "# vX.Y.Z" comments)
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "06:00"
+      timezone: "America/Chicago"
+    groups:
+      actions-minor-and-patch:
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
+    # A longer wait for CI actions - they run with access to your secrets.
+    # (The 2026 trivy-action tags were poisoned for ~12 hours.)
+    cooldown:
+      default-days: 7
+    commit-message:
+      prefix: "ci"
+    labels: ["dependencies", "github-actions"]
+
+  # 3. Docker base image in the Dockerfile (node:26-alpine)
+  - package-ecosystem: "docker"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "06:00"
+      timezone: "America/Chicago"
+    ignore:
+      # Stay on the Node 26 LTS line; move to the next LTS on purpose, not automatically.
+      - dependency-name: "node"
+        update-types: ["version-update:semver-major"]
+    commit-message:
+      prefix: "docker"
+    labels: ["dependencies", "docker"]

@@ -16,4 +16,10 @@ npm-debug.log*
 
 # text
 *.txt
+
+# my rename files
+mh*.*
+
+# my buddy files
+Claude* outputs*
 EOF
