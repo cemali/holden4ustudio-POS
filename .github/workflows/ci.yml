@@ -1,8 +1,16 @@
-# .github/workflows/ci.yml -- SHA-pinned
-# CI for holden4ustudio-POS:
-#   1. test  - install, security audit, start the server and smoke-test the API
-#   2. image - build the Docker image; on pushes to main, push it to GitHub Container Registry
-# The pushed image tag (sha-xxxxxxx) is what your Argo CD / GitOps manifests will point to.
+# .github/workflows/ci.yml
+# DevSecOps pipeline for holden4ustudio-POS - DevSecOps
+#
+#   test ──┐
+#          ├──> image: build -> Trivy container scan -> ZAP DAST -> push ──> update-gitops ──> Argo CD
+#   sast ──┘
+#
+# Nothing is pushed to GHCR (and so nothing reaches Kubernetes) unless
+# tests, npm audit, Semgrep SAST and the Trivy image scan all pass.
+#
+# SECURITY: every third-party action is pinned to a full commit SHA, not a tag.
+# Tags can be moved (see the March 2026 trivy-action compromise); SHAs cannot.
+# The comment after each SHA shows which release it is. Update deliberately.
 
 name: CI
 
@@ -19,17 +27,22 @@ permissions:
 env:
   NODE_VERSION: "26"
   PORT: "8001"
+  SEMGREP_VERSION: "1.187.0"
+  TRIVY_VERSION: "v0.70.0"
 
 jobs:
+  # ---------------------------------------------------------------- tests + SCA
   test:
     name: Test & audit
     runs-on: ubuntu-latest
     steps:
       - name: Check out code
-        uses: actions/checkout@v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
 
       - name: Set up Node.js
-        uses: actions/setup-node@v6
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: npm
@@ -37,15 +50,13 @@ jobs:
       - name: Install dependencies (from lockfile)
         run: npm ci
 
-      # Fails the build on high/critical vulnerabilities in packages that ship to production.
-      # Dev-only tools (nodemon) are excluded because they never reach the image.
+      # Dependency scanning (SCA): fail on high/critical issues in production packages.
       - name: Security audit (production deps)
         run: npm audit --omit=dev --audit-level=high
 
       - name: Smoke test the server
         run: |
           node index.js > server.log 2>&1 &
-          # wait up to 15s for the server to answer
           for i in $(seq 1 15); do
             curl -fs "http://localhost:${PORT}/" && break
             sleep 1
@@ -64,56 +75,145 @@ jobs:
         if: failure()
         run: cat server.log || true
 
-  image:
-    name: Build & push image
-    needs: test
+  # ---------------------------------------------------------------- SAST
+  sast:
+    name: SAST (Semgrep)
     runs-on: ubuntu-latest
     permissions:
       contents: read
-      packages: write   # needed to push to ghcr.io with GITHUB_TOKEN
+      security-events: write   # upload findings to the repo's Security tab
     steps:
       - name: Check out code
-        uses: actions/checkout@v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
 
-      # GHCR image names must be lowercase; repo names like "holden4ustudio-POS" are not.
+      # Pinned version from PyPI instead of a mutable "latest" image.
+      - name: Install Semgrep
+        run: python3 -m pip install --user "semgrep==${SEMGREP_VERSION}"
+
+      # p/default = Semgrep's curated security ruleset (JS, Dockerfile, GitHub Actions, ...).
+      # --error makes the job fail if anything is found; the SARIF file is still written.
+      - name: Run Semgrep
+        run: |
+          semgrep scan \
+            --config p/default \
+            --metrics=off \
+            --sarif --output semgrep.sarif \
+            --error
+
+      - name: Upload results to GitHub Security tab
+        if: always()
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        with:
+          sarif_file: semgrep.sarif
+          category: semgrep
+
+  # ---------------------------------------------------------------- image + container scan + DAST
+  image:
+    name: Build, scan & push image
+    needs: [test, sast]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write   # push to ghcr.io with GITHUB_TOKEN
+    steps:
+      - name: Check out code
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+
+      # GHCR image names must be lowercase.
       - name: Compute image name
         id: img
         run: echo "name=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
-
-      - name: Log in to GitHub Container Registry
-        if: github.event_name != 'pull_request'
-        uses: docker/login-action@v3
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
+        uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3.12.0
 
       - name: Generate image tags
         id: meta
-        uses: docker/metadata-action@v6
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         with:
           images: ${{ steps.img.outputs.name }}
           tags: |
             type=sha,prefix=sha-
             type=raw,value=latest,enable={{is_default_branch}}
 
-      # Pull requests: build only (proves the Dockerfile works).
-      # Pushes to main: build and push.
-      - name: Build and push
-        uses: docker/build-push-action@v6
+      # Build into the local Docker engine only. Nothing is pushed until the scans pass.
+      - name: Build image (local)
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6.19.2
         with:
           context: .
-          push: ${{ github.event_name != 'pull_request' }}
-          tags: ${{ steps.meta.outputs.tags }}
+          load: true
+          push: false
+          tags: |
+            pos-server:ci
+            ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
-  # GitOps step: write the new image tag into the GitOps repo.
-  # Argo CD sees that commit and rolls the new version out to the cluster.
+      # Container scan: OS packages (Alpine) + Node libraries inside the image.
+      # Pinned to a post-incident release by SHA, with an explicit Trivy version.
+      - name: Container scan (Trivy)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          version: ${{ env.TRIVY_VERSION }}
+          image-ref: pos-server:ci
+          format: table
+          exit-code: "1"
+          ignore-unfixed: true
+          vuln-type: os,library
+          severity: CRITICAL,HIGH
+
+      # DAST: run the real container, then probe it with OWASP ZAP.
+      - name: Start container for DAST
+        run: |
+          docker run -d --name pos-dast -p ${PORT}:${PORT} pos-server:ci
+          for i in $(seq 1 20); do
+            curl -fs "http://localhost:${PORT}/" > /dev/null && echo "container up" && break
+            sleep 1
+          done
+          # Seed one record so ZAP has real API responses to inspect.
+          curl -fs -X POST "http://localhost:${PORT}/api/inventory/product" \
+            -H "Content-Type: application/json" -d '{"name":"DAST item","quantity_on_hand":1}'
+          echo
+
+      # Baseline = passive scan (no attacks). Report-only for now:
+      # change fail_action to true once the first findings are fixed.
+      - name: DAST (OWASP ZAP baseline)
+        uses: zaproxy/action-baseline@de8ad967d3548d44ef623df22cf95c3b0baf8b25 # v0.15.0
+        with:
+          target: http://localhost:8001
+          fail_action: false
+          allow_issue_writing: false
+          artifact_name: zap-report
+          cmd_options: "-a"
+
+      - name: Container logs (on failure)
+        if: failure()
+        run: docker logs pos-dast || true
+
+      - name: Stop DAST container
+        if: always()
+        run: docker rm -f pos-dast || true
+
+      # Only on pushes to main, and only if everything above passed.
+      - name: Log in to GitHub Container Registry
+        if: github.event_name != 'pull_request'
+        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3.7.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Push image
+        if: github.event_name != 'pull_request'
+        run: docker push --all-tags "${{ steps.img.outputs.name }}"
+
+  # ---------------------------------------------------------------- GitOps
+  # Writes the new image tag into the GitOps repo; Argo CD rolls it out.
   update-gitops:
     name: Update GitOps repo
     needs: image
@@ -121,7 +221,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Check out GitOps repo
-        uses: actions/checkout@v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           repository: ${{ github.repository_owner }}/holden4ustudio-POS-gitops
           token: ${{ secrets.GITOPS_TOKEN }}   # fine-grained PAT, Contents: read & write on the GitOps repo
