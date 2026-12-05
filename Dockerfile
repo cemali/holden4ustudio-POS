@@ -22,9 +22,15 @@ ENV NODE_ENV=production \
 COPY --from=deps /app/node_modules ./node_modules
 COPY --chown=node:node . .
 
-# NeDB writes its .db files here. Create it owned by the non-root "node" user.
-# In Kubernetes, mount a PersistentVolume at /app/databases so data survives restarts.
-RUN mkdir -p /app/databases && chown node:node /app/databases
+# The app runs with plain "node index.js" and never needs npm/npx/yarn at runtime.
+# Removing them drops their bundled dependencies (e.g. npm's own copy of "tar",
+# flagged by Trivy) and shrinks what an attacker could use inside the container.
+# NeDB writes its .db files to /app/databases, owned by the non-root "node" user.
+# In Kubernetes, mount a PersistentVolume there so data survives restarts.
+RUN rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack \
+           /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack \
+           /usr/local/bin/yarn /usr/local/bin/yarnpkg /opt/yarn-* \
+ && mkdir -p /app/databases && chown node:node /app/databases
 VOLUME ["/app/databases"]
 
 # Don't run as root.
