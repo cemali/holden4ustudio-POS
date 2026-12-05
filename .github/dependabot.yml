@@ -22,7 +22,7 @@ updates:
     # package releases are caught and pulled within that window.
     # (Security fixes ignore the cooldown and arrive right away.)
     cooldown:
-      default-days: 3
+      default-days: 7
       semver-major-days: 14
     commit-message:
       prefix: "deps"
@@ -60,6 +60,9 @@ updates:
       # Stay on the Node 26 LTS line; move to the next LTS on purpose, not automatically.
       - dependency-name: "node"
         update-types: ["version-update:semver-major"]
+    # Base images get the same 7-day wait as everything else.
+    cooldown:
+      default-days: 7
     commit-message:
       prefix: "docker"
     labels: ["dependencies", "docker"]

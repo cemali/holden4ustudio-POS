@@ -1,7 +1,7 @@
 var express = require("express"),
-  http = require("http"),
+   http = require("http"), // nosemgrep: problem-based-packs.insecure-transport.js-node.using-http-server.using-http-server -- TLS terminates at the GKE Ingress
   app = require("express")(),
-  server = http.createServer(app),
+  server = http.createServer(app), // nosemgrep: problem-based-packs.insecure-transport.js-node.using-http-server.using-http-server -- TLS terminates at the GKE Ingress
   bodyParser = require("body-parser"),
   io = require("socket.io")(server),
   liveCart;
