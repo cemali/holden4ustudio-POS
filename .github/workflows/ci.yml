@@ -1,5 +1,5 @@
 # .github/workflows/ci.yml
-# DevSecOps pipeline for holden4ustudio-POS - DevSecOps
+# DevSecOps pipeline for holden4ustudio-POS
 #
 #   test ──┐
 #          ├──> image: build -> Trivy container scan -> ZAP DAST -> push ──> update-gitops ──> Argo CD
