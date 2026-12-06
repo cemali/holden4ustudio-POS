@@ -64,9 +64,16 @@ function applySecurity(app) {
     res.setHeader("Cache-Control", "no-store");
 
     // Strict CORS: only echo back origins that are explicitly allowed.
-    const origin = req.headers.origin;
-    if (origin && allowedOrigins.includes(origin)) {
-      res.setHeader("Access-Control-Allow-Origin", origin);
+    // Look the request's Origin up in OUR list and send back OUR stored copy.
+    // The value written to the header is always one of our own configured
+    // strings, never the attacker-controlled request header itself.
+    const requestOrigin = req.headers.origin;
+    let allowedOrigin = null;
+    for (const candidate of allowedOrigins) {
+      if (candidate === requestOrigin) allowedOrigin = candidate;
+    }
+    if (allowedOrigin) {
+      res.setHeader("Access-Control-Allow-Origin", allowedOrigin);
       res.setHeader("Access-Control-Allow-Methods", "GET,POST,PUT,DELETE");
       res.setHeader("Access-Control-Allow-Headers", "Content-Type");
       res.setHeader("Vary", "Origin");
