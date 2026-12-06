@@ -1,0 +1,6 @@
+# ZAP baseline rule configuration for holden4ustudio-POS
+# Format: <rule id><TAB><IGNORE|INFO|WARN|FAIL><TAB><reason>
+# Every rule not listed here stays at WARN, and with fail_action: true any WARN fails CI.
+# INFO = still reported, but does not fail the build. Each entry needs a reason.
+90005	INFO	(Sec-Fetch-* headers missing: these are REQUEST headers sent by browsers; ZAP flags its own scanner requests. Nothing to fix server-side.)
+10049	INFO	(Storable/Non-Storable Content: informational only; all responses now send Cache-Control: no-store.)
