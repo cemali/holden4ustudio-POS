@@ -187,7 +187,7 @@ jobs:
         with:
           target: http://localhost:8001
           rules_file_name: .zap/rules.tsv   # documented exceptions (INFO = report, don't fail)
-          fail_action: false                # flip to true once a run shows no WARN alerts
+          fail_action: true                # flip to true once a run shows no WARN alerts
           allow_issue_writing: false
           artifact_name: zap-report
           cmd_options: "-a"
