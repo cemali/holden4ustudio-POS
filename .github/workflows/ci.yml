@@ -190,7 +190,7 @@ jobs:
           fail_action: true                # flip to true once a run shows no WARN alerts
           allow_issue_writing: false
           artifact_name: zap-report
-          cmd_options: "-a"
+          cmd_options: "-a -c .zap/rules.tsv"
 
       - name: Container logs (on failure)
         if: failure()
