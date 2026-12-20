@@ -27,6 +27,8 @@ COPY --chown=node:node . .
 # flagged by Trivy) and shrinks what an attacker could use inside the container.
 # NeDB writes its .db files to /app/databases, owned by the non-root "node" user.
 # In Kubernetes, mount a PersistentVolume there so data survives restarts.
+# Pull Alpine security fixes released after the base image was built
+RUN apk upgrade --no-cache
 RUN rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack \
            /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack \
            /usr/local/bin/yarn /usr/local/bin/yarnpkg /opt/yarn-* \
